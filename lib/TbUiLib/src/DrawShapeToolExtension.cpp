@@ -182,6 +182,76 @@ void ShapeParameters::setStairDirection(const StairDirection stairDirection)
   }
 }
 
+std::uint64_t ShapeParameters::cliffSeed() const
+{
+  return m_cliffSeed;
+}
+
+void ShapeParameters::setCliffSeed(const std::uint64_t cliffSeed)
+{
+  if (cliffSeed != m_cliffSeed)
+  {
+    m_cliffSeed = cliffSeed;
+    parametersDidChangeNotifier();
+  }
+}
+
+size_t ShapeParameters::cliffChunkCount() const
+{
+  return m_cliffChunkCount;
+}
+
+void ShapeParameters::setCliffChunkCount(const size_t cliffChunkCount)
+{
+  if (cliffChunkCount != m_cliffChunkCount)
+  {
+    m_cliffChunkCount = cliffChunkCount;
+    parametersDidChangeNotifier();
+  }
+}
+
+double ShapeParameters::cliffChunkSize() const
+{
+  return m_cliffChunkSize;
+}
+
+void ShapeParameters::setCliffChunkSize(const double cliffChunkSize)
+{
+  if (cliffChunkSize != m_cliffChunkSize)
+  {
+    m_cliffChunkSize = cliffChunkSize;
+    parametersDidChangeNotifier();
+  }
+}
+
+double ShapeParameters::cliffRoughness() const
+{
+  return m_cliffRoughness;
+}
+
+void ShapeParameters::setCliffRoughness(const double cliffRoughness)
+{
+  if (cliffRoughness != m_cliffRoughness)
+  {
+    m_cliffRoughness = cliffRoughness;
+    parametersDidChangeNotifier();
+  }
+}
+
+double ShapeParameters::cliffJut() const
+{
+  return m_cliffJut;
+}
+
+void ShapeParameters::setCliffJut(const double cliffJut)
+{
+  if (cliffJut != m_cliffJut)
+  {
+    m_cliffJut = cliffJut;
+    parametersDidChangeNotifier();
+  }
+}
+
 DrawShapeToolExtension::DrawShapeToolExtension(MapDocument& document)
   : m_document{document}
 {

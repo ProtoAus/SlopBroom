@@ -26,6 +26,7 @@
 #include "mdl/Brush.h"
 #include "mdl/BrushBuilder.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -82,6 +83,13 @@ private:
   double m_stepHeight = 16.0;
   StairDirection m_stairDirection = StairDirection::PosX;
 
+  // For cliff shapes
+  std::uint64_t m_cliffSeed = 1;
+  size_t m_cliffChunkCount = 48;
+  double m_cliffChunkSize = 1.0;
+  double m_cliffRoughness = 0.5;
+  double m_cliffJut = 0.35;
+
 public:
   Notifier<> parametersDidChangeNotifier;
 
@@ -108,6 +116,21 @@ public:
 
   StairDirection stairDirection() const;
   void setStairDirection(StairDirection stairDirection);
+
+  std::uint64_t cliffSeed() const;
+  void setCliffSeed(std::uint64_t cliffSeed);
+
+  size_t cliffChunkCount() const;
+  void setCliffChunkCount(size_t cliffChunkCount);
+
+  double cliffChunkSize() const;
+  void setCliffChunkSize(double cliffChunkSize);
+
+  double cliffRoughness() const;
+  void setCliffRoughness(double cliffRoughness);
+
+  double cliffJut() const;
+  void setCliffJut(double cliffJut);
 };
 
 class DrawShapeToolExtension

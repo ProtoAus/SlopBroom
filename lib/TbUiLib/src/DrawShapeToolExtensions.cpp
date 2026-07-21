@@ -25,10 +25,12 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QToolButton>
 
+#include "Logger.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
@@ -39,11 +41,13 @@
 #include "ui/MapDocument.h"
 #include "ui/ViewConstants.h"
 
+#include "kd/result.h"
 #include "kd/result_fold.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <ranges>
 
 namespace tb::ui
@@ -699,11 +703,335 @@ Result<std::vector<mdl::Brush>> DrawShapeToolArchExtension::createBrushes(
     map.currentMaterialName());
 }
 
+namespace
+{
+
+/**
+ * Deterministic PRNG (SplitMix64).
+ *
+ * std::mt19937 driving std::uniform_real_distribution is not reproducible across standard
+ * library implementations, and the cliff must generate byte-identical geometry every
+ * time: the drag preview has to match the brushes that actually get committed, and a
+ * given seed has to rebuild the same rock on someone else's machine.
+ */
+class SplitMix64
+{
+private:
+  std::uint64_t m_state;
+
+public:
+  explicit SplitMix64(const std::uint64_t seed)
+    : m_state{seed}
+  {
+  }
+
+  std::uint64_t next()
+  {
+    auto z = (m_state += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+  }
+
+  /** [0, 1) */
+  double uniform() { return double(next() >> 11) * 0x1.0p-53; }
+
+  /** (-1, 1) */
+  double symmetric() { return uniform() * 2.0 - 1.0; }
+
+  double gaussian()
+  {
+    constexpr auto twoPi = 6.283185307179586;
+    const auto u1 = std::max(uniform(), 1e-12);
+    const auto u2 = uniform();
+    return std::sqrt(-2.0 * std::log(u1)) * std::cos(twoPi * u2);
+  }
+};
+
+/** The box's thinnest axis: the direction the cliff face looks along. */
+size_t thinnestAxis(const vm::vec3d& size)
+{
+  auto axis = size_t(0);
+  for (size_t i = 1u; i < 3u; ++i)
+  {
+    if (size[i] < size[axis])
+    {
+      axis = i;
+    }
+  }
+  return axis;
+}
+
+/**
+ * One rock chunk: a cloud of surface-biased points inside a squashed ellipsoid, which
+ * BrushBuilder turns into its convex hull.
+ *
+ * Points are clamped into the drawn bounds so the cliff never spills outside the box the
+ * user dragged -- and because the clamped points land coplanar on the box faces, the hull
+ * gains flat backs and sides, which is what lets a cliff sit flush against a wall.
+ *
+ * Points are snapped to the integer grid: ericw-tools welds vertices within 0.05 units
+ * when it smooths normals, and unsnapped hull points defeat that welding as well as
+ * bloating the .map with long decimals.
+ */
+std::vector<vm::vec3d> cliffChunkPoints(
+  SplitMix64& rng,
+  const vm::vec3d& centre,
+  const vm::vec3d& radii,
+  const double roughness,
+  const vm::bbox3d& bounds)
+{
+  const auto pointCount = size_t(12) + size_t(rng.uniform() * 7.0);
+
+  auto points = std::vector<vm::vec3d>{};
+  points.reserve(pointCount);
+
+  for (size_t i = 0u; i < pointCount; ++i)
+  {
+    auto dir = vm::vec3d{rng.gaussian(), rng.gaussian(), rng.gaussian()};
+    const auto len = vm::length(dir);
+    dir = len > 1e-9 ? dir / len : vm::vec3d{0, 0, 1};
+
+    // Surface bias: hold the points out in the shell so the hull stays chunky instead of
+    // collapsing towards its centre.
+    const auto r = 0.55 + 0.45 * rng.uniform();
+
+    auto point = vm::vec3d{};
+    for (size_t axis = 0u; axis < 3u; ++axis)
+    {
+      const auto jitter = 1.0 + 0.5 * roughness * rng.symmetric();
+      point[axis] = std::clamp(
+        centre[axis] + dir[axis] * r * radii[axis] * jitter,
+        bounds.min[axis],
+        bounds.max[axis]);
+    }
+
+    points.push_back(vm::round(point));
+  }
+
+  return points;
+}
+
+} // namespace
+
+DrawShapeToolCliffExtensionPage::DrawShapeToolCliffExtensionPage(
+  MapDocument& document, ShapeParameters& parameters, QWidget* parent)
+  : DrawShapeToolExtensionPage{parent}
+  , m_parameters{parameters}
+{
+  auto* seedLabel = new QLabel{tr("Seed: ")};
+  auto* seedBox = new QSpinBox{};
+  seedBox->setRange(1, 999999);
+  seedBox->setToolTip(tr("Changing the seed rerolls the rock while keeping every other "
+                         "setting. Same seed always gives the same cliff."));
+
+  auto* chunkCountLabel = new QLabel{tr("Chunks: ")};
+  auto* chunkCountBox = new QSpinBox{};
+  chunkCountBox->setRange(1, 400);
+  chunkCountBox->setToolTip(tr("How many rock chunks to scatter over the face. Each chunk "
+                               "is one convex brush."));
+
+  auto* chunkSizeLabel = new QLabel{tr("Chunk size: ")};
+  auto* chunkSizeBox = new QDoubleSpinBox{};
+  chunkSizeBox->setRange(0.2, 3.0);
+  chunkSizeBox->setSingleStep(0.05);
+  chunkSizeBox->setToolTip(tr("Scales each chunk relative to its cell. Values below ~0.8 "
+                              "open gaps between chunks."));
+
+  auto* roughnessLabel = new QLabel{tr("Roughness: ")};
+  auto* roughnessBox = new QDoubleSpinBox{};
+  roughnessBox->setRange(0.0, 1.0);
+  roughnessBox->setSingleStep(0.05);
+  roughnessBox->setToolTip(tr("Distorts each chunk away from a clean ellipsoid."));
+
+  auto* jutLabel = new QLabel{tr("Jut: ")};
+  auto* jutBox = new QDoubleSpinBox{};
+  jutBox->setRange(0.0, 1.0);
+  jutBox->setSingleStep(0.05);
+  jutBox->setToolTip(tr("How much the chunks vary in how far they reach out of the face. "
+                        "0 gives an even wall, 1 gives deep ledges and overhangs."));
+
+  connect(seedBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [&](const auto v) {
+    m_parameters.setCliffSeed(std::uint64_t(v));
+  });
+  connect(
+    chunkCountBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [&](const auto v) {
+      m_parameters.setCliffChunkCount(size_t(v));
+    });
+  connect(
+    chunkSizeBox,
+    QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+    this,
+    [&](const auto v) { m_parameters.setCliffChunkSize(v); });
+  connect(
+    roughnessBox,
+    QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+    this,
+    [&](const auto v) { m_parameters.setCliffRoughness(v); });
+  connect(
+    jutBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [&](const auto v) {
+      m_parameters.setCliffJut(v);
+    });
+
+  addWidget(seedLabel);
+  addWidget(seedBox);
+  addWidget(chunkCountLabel);
+  addWidget(chunkCountBox);
+  addWidget(chunkSizeLabel);
+  addWidget(chunkSizeBox);
+  addWidget(roughnessLabel);
+  addWidget(roughnessBox);
+  addWidget(jutLabel);
+  addWidget(jutBox);
+  addApplyButton(document);
+
+  m_notifierConnection +=
+    m_parameters.parametersDidChangeNotifier.connect([=, this]() {
+      // Block the widgets while syncing them. setValue() otherwise emits valueChanged,
+      // which calls straight back into the setter above, which fires
+      // parametersDidChangeNotifier from inside its own notification -- and Notifier
+      // asserts on that re-entry. The usual "only notify if the value actually changed"
+      // guard does not save us here: a double is rounded to the widget's 2 decimals on
+      // the way in but stored raw on the way out, so widget and parameter can disagree
+      // by an ulp and ping-pong forever.
+      const auto seedBlocker = QSignalBlocker{seedBox};
+      const auto chunkCountBlocker = QSignalBlocker{chunkCountBox};
+      const auto chunkSizeBlocker = QSignalBlocker{chunkSizeBox};
+      const auto roughnessBlocker = QSignalBlocker{roughnessBox};
+      const auto jutBlocker = QSignalBlocker{jutBox};
+
+      seedBox->setValue(int(m_parameters.cliffSeed()));
+      chunkCountBox->setValue(int(m_parameters.cliffChunkCount()));
+      chunkSizeBox->setValue(m_parameters.cliffChunkSize());
+      roughnessBox->setValue(m_parameters.cliffRoughness());
+      jutBox->setValue(m_parameters.cliffJut());
+    });
+}
+
+DrawShapeToolCliffExtension::DrawShapeToolCliffExtension(MapDocument& document)
+  : DrawShapeToolExtension{document}
+{
+}
+
+const std::string& DrawShapeToolCliffExtension::name() const
+{
+  static const auto name = std::string{"Cliff / Rock"};
+  return name;
+}
+
+const std::filesystem::path& DrawShapeToolCliffExtension::iconPath() const
+{
+  static const auto path = std::filesystem::path{"ShapeTool_Cliff.svg"};
+  return path;
+}
+
+DrawShapeToolExtensionPage* DrawShapeToolCliffExtension::createToolPage(
+  ShapeParameters& parameters, QWidget* parent)
+{
+  return new DrawShapeToolCliffExtensionPage{m_document, parameters, parent};
+}
+
+Result<std::vector<mdl::Brush>> DrawShapeToolCliffExtension::createBrushes(
+  const vm::bbox3d& bounds, const ShapeParameters& parameters) const
+{
+  auto& map = m_document.map();
+
+  const auto builder = mdl::BrushBuilder{
+    map.worldNode().mapFormat(),
+    map.worldBounds(),
+    defaultBrushFaceAttributes(map)};
+  const auto materialName = map.currentMaterialName();
+
+  const auto size = bounds.size();
+  const auto depthAxis = thinnestAxis(size);
+  const auto uAxis = (depthAxis + 1u) % 3u;
+  const auto vAxis = (depthAxis + 2u) % 3u;
+
+  const auto chunkCount = std::max<size_t>(1u, parameters.cliffChunkCount());
+
+  // Scatter the chunks over a jittered grid so coverage is even without reading as a
+  // grid. Proportioning the cells to the face keeps chunks roughly square on a wide
+  // cliff instead of stretching into slabs.
+  const auto uExtent = std::max(size[uAxis], 1.0);
+  const auto vExtent = std::max(size[vAxis], 1.0);
+  const auto cols = std::max<size_t>(
+    1u, size_t(std::llround(std::sqrt(double(chunkCount) * uExtent / vExtent))));
+  const auto rows = std::max<size_t>(1u, (chunkCount + cols - 1u) / cols);
+
+  const auto cellU = uExtent / double(cols);
+  const auto cellV = vExtent / double(rows);
+
+  // Fold the seed through the mixer so adjacent seeds (1, 2, 3...) give unrelated rock
+  // rather than near-identical variations.
+  auto rng = SplitMix64{parameters.cliffSeed() * 0x9E3779B97F4A7C15ull + 0x2545F4914F6CDD1Dull};
+
+  auto brushes = std::vector<mdl::Brush>{};
+  brushes.reserve(cols * rows);
+
+  auto skipped = size_t(0);
+
+  for (size_t row = 0u; row < rows; ++row)
+  {
+    for (size_t col = 0u; col < cols; ++col)
+    {
+      auto centre = vm::vec3d{};
+      centre[uAxis] =
+        bounds.min[uAxis] + (double(col) + 0.5 + 0.4 * rng.symmetric()) * cellU;
+      centre[vAxis] =
+        bounds.min[vAxis] + (double(row) + 0.5 + 0.4 * rng.symmetric()) * cellV;
+
+      // Anchor every chunk to the back of the box and let it reach forward by a varying
+      // amount. The back stays flush so the cliff can sit against a wall, while the front
+      // breaks into ledges and overhangs -- that variation is what "jut" buys.
+      const auto reach =
+        size[depthAxis] * (1.0 - 0.55 * parameters.cliffJut() * rng.uniform());
+      const auto depthRadius = std::max(0.5 * reach, 1.0);
+      centre[depthAxis] = bounds.min[depthAxis] + depthRadius * 0.75;
+
+      // Overlap neighbouring cells generously: chunks that merely abut leave slots you
+      // can see (and walk) through.
+      const auto faceRadius = 0.5 * std::max(cellU, cellV) * 1.45
+                              * std::max(parameters.cliffChunkSize(), 0.1);
+
+      auto radii = vm::vec3d{};
+      radii[uAxis] = faceRadius;
+      radii[vAxis] = faceRadius;
+      radii[depthAxis] = depthRadius;
+
+      const auto points =
+        cliffChunkPoints(rng, centre, radii, parameters.cliffRoughness(), bounds);
+
+      builder.createBrush(points, materialName)
+        | kdl::transform([&](auto brush) { brushes.push_back(std::move(brush)); })
+        | kdl::transform_error([&](auto) {
+            // A chunk whose points collapsed coplanar after snapping is not worth
+            // failing the whole cliff over -- drop it and carry on.
+            ++skipped;
+          });
+    }
+  }
+
+  if (brushes.empty())
+  {
+    return Error{
+      "Cliff generated no valid brushes; try a larger bounding box or fewer chunks"};
+  }
+
+  if (skipped > 0u)
+  {
+    m_document.logger().debug()
+      << "Cliff: skipped " << skipped << " degenerate chunk(s) of " << (cols * rows);
+  }
+
+  return brushes;
+}
+
 std::vector<std::unique_ptr<DrawShapeToolExtension>> createDrawShapeToolExtensions(
   MapDocument& document)
 {
   auto result = std::vector<std::unique_ptr<DrawShapeToolExtension>>{};
   result.push_back(std::make_unique<DrawShapeToolCuboidExtension>(document));
+  result.push_back(std::make_unique<DrawShapeToolCliffExtension>(document));
   result.push_back(std::make_unique<DrawShapeToolStairsExtension>(document));
   result.push_back(std::make_unique<DrawShapeToolArchExtension>(document));
   result.push_back(std::make_unique<DrawShapeToolCylinderExtension>(document));

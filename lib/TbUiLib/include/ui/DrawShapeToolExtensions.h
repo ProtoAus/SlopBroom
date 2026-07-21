@@ -168,6 +168,31 @@ public:
     const vm::bbox3d& bounds, const ShapeParameters& parameters) const override;
 };
 
+class DrawShapeToolCliffExtensionPage : public DrawShapeToolExtensionPage
+{
+public:
+  explicit DrawShapeToolCliffExtensionPage(
+    MapDocument& document, ShapeParameters& parameters, QWidget* parent = nullptr);
+
+private:
+  ShapeParameters& m_parameters;
+
+  Q_OBJECT
+};
+
+class DrawShapeToolCliffExtension : public DrawShapeToolExtension
+{
+public:
+  explicit DrawShapeToolCliffExtension(MapDocument& document);
+
+  const std::string& name() const override;
+  const std::filesystem::path& iconPath() const override;
+  DrawShapeToolExtensionPage* createToolPage(
+    ShapeParameters& parameters, QWidget* parent) override;
+  Result<std::vector<mdl::Brush>> createBrushes(
+    const vm::bbox3d& bounds, const ShapeParameters& parameters) const override;
+};
+
 class DrawShapeToolStairsExtensionPage : public DrawShapeToolExtensionPage
 {
 public:
