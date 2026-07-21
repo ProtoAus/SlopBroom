@@ -77,6 +77,8 @@ void CreateBrushesToolBase::createBrushes()
 void CreateBrushesToolBase::clearBrushes()
 {
   m_brushNodes.clear();
+  m_brushRenderer->clear();
+  m_brushesDirty = true;
 }
 
 void CreateBrushesToolBase::cancel()
@@ -87,8 +89,6 @@ void CreateBrushesToolBase::cancel()
 void CreateBrushesToolBase::render(
   render::RenderContext& renderContext, render::RenderBatch& renderBatch)
 {
-  m_brushRenderer->clear();
-
   if (!m_brushNodes.empty())
   {
     m_brushRenderer->setFaceColor(pref(Preferences::FaceColor));
@@ -103,13 +103,27 @@ void CreateBrushesToolBase::render(
     m_brushRenderer->setForceTransparent(true);
     m_brushRenderer->setTransparencyAlpha(0.7f);
 
+    // Feeding the renderer rebuilds vertex arrays for every brush. With a handful of
+    // preview brushes that was cheap enough to redo every frame, but a generated shape
+    // can be hundreds of brushes (a cliff), where per-frame rebuilds stall the drag. The
+    // preview only changes when the brush set does, so rebuild only then.
+    if (m_brushesDirty)
+    {
+      m_brushRenderer->clear();
+      for (const auto& brushNode : m_brushNodes)
+      {
+        m_brushRenderer->addBrush(*brushNode);
+      }
+      m_brushesDirty = false;
+    }
+
+    m_brushRenderer->render(renderContext, renderBatch);
+
     auto boundsBuilder = vm::bbox3d::builder{};
     for (const auto& brushNode : m_brushNodes)
     {
-      m_brushRenderer->addBrush(*brushNode);
       boundsBuilder.add(brushNode->logicalBounds());
     }
-    m_brushRenderer->render(renderContext, renderBatch);
 
     auto boundsRenderer = render::SelectionBoundsRenderer{boundsBuilder.bounds()};
     boundsRenderer.render(renderContext, renderBatch);
@@ -120,6 +134,7 @@ void CreateBrushesToolBase::updateBrushes(
   std::vector<std::unique_ptr<mdl::BrushNode>> brushNodes)
 {
   m_brushNodes = std::move(brushNodes);
+  m_brushesDirty = true;
 }
 
 void CreateBrushesToolBase::doBrushesWereCreated() {}

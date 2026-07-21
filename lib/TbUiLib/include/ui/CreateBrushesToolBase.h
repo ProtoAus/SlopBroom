@@ -51,6 +51,7 @@ protected:
 private:
   std::vector<std::unique_ptr<mdl::BrushNode>> m_brushNodes;
   std::unique_ptr<render::BrushRenderer> m_brushRenderer;
+  bool m_brushesDirty = true;
 
 public:
   CreateBrushesToolBase(bool initiallyActive, MapDocument& document);
