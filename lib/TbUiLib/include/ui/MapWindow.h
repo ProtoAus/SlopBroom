@@ -74,6 +74,7 @@ class AppController;
 class CompilationDialog;
 class Console;
 class EntityReportDialog;
+class MassTextureReplaceDialog;
 class InfoPanel;
 class Inspector;
 enum class InspectorPage;
@@ -114,6 +115,7 @@ private:
 
   QPointer<CompilationDialog> m_compilationDialog;
   QPointer<EntityReportDialog> m_entityReportDialog;
+  QPointer<MassTextureReplaceDialog> m_batchTextureReplaceDialog;
   QPointer<ObjExportDialog> m_objExportDialog;
 
   std::optional<std::string> m_lastCompilationProfileName;
@@ -409,6 +411,7 @@ public:
   void showLaunchEngineDialog();
 
   void showEntityReportDialog();
+  void showBatchTextureReplaceDialog();
 
   bool canRevealMaterial() const;
   void revealMaterial();

@@ -1233,6 +1233,14 @@ void ActionManager::createEditMenu()
     [](auto& context) { context.mapWindow().replaceMaterial(); },
     [](const auto& context) { return context.hasDocument(); },
   }));
+  texturesMenu.addItem(addAction(Action{
+    "Menu/Edit/Batch Replace Textures...",
+    QObject::tr("Batch Replace Textures..."),
+    ActionContext::Any,
+    QKeySequence{},
+    [](auto& context) { context.mapWindow().showBatchTextureReplaceDialog(); },
+    [](const auto& context) { return context.hasDocument(); },
+  }));
 }
 
 void ActionManager::createSelectionMenu()

@@ -82,6 +82,7 @@
 #include "ui/ColorButton.h"
 #include "ui/CompilationDialog.h"
 #include "ui/EntityReportDialog.h"
+#include "ui/MassTextureReplaceDialog.h"
 #include "ui/Console.h"
 #include "ui/CrashReporter.h"
 #include "ui/EdgeTool.h"
@@ -2298,6 +2299,16 @@ void MapWindow::showEntityReportDialog()
     m_entityReportDialog = new EntityReportDialog{*this, *m_document, this};
   }
   showModelessDialog(m_entityReportDialog);
+}
+
+void MapWindow::showBatchTextureReplaceDialog()
+{
+  if (!m_batchTextureReplaceDialog)
+  {
+    m_batchTextureReplaceDialog =
+      new MassTextureReplaceDialog{*this, m_appController, *m_document, this};
+  }
+  showModelessDialog(m_batchTextureReplaceDialog);
 }
 
 void MapWindow::rerunLastCompilation()

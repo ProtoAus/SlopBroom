@@ -81,6 +81,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityPropertyTable.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityReportDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityReportModel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/MassTextureReplaceDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/MassTextureReplaceModel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ExtrudeTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ExtrudeToolController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FaceAttribsEditor.cpp
@@ -323,6 +325,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityPropertyTable.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityReportDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityReportModel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MassTextureReplaceDialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MassTextureReplaceModel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ExtrudeTool.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ExtrudeToolController.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FaceAttribsEditor.h
