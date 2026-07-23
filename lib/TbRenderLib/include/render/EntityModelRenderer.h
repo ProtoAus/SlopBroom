@@ -22,7 +22,10 @@
 #include "Color.h"
 #include "render/Renderable.h"
 
+#include "vm/mat.h"
+
 #include <unordered_map>
+#include <unordered_set>
 
 namespace tb
 {
@@ -30,7 +33,10 @@ class Logger;
 
 namespace gl
 {
+class ActiveShader;
+class MaterialManager;
 class MaterialRenderer;
+class ModelMaterialRenderFunc;
 }
 
 namespace mdl
@@ -51,9 +57,27 @@ private:
   Logger& m_logger;
 
   mdl::EntityModelManager& m_entityModelManager;
+  // world/wad materials, for resolving a bare miptex name from _external_mesh_texture
+  // to the texture the qbsp bake will apply (misc_external_mesh live preview)
+  gl::MaterialManager& m_materialManager;
   const mdl::EditorContext& m_editorContext;
 
   std::unordered_map<const mdl::EntityNode*, gl::MaterialRenderer*> m_entities;
+
+  // prop_car wheel preview: per-car renderers for the `wheelmodel` (right side) and its
+  // mirrored "_l" sibling (left side, rim facing outward), resolved at add/update time so
+  // the model manager VBO-prepares them before the next render pass.
+  struct WheelRenderers
+  {
+    gl::MaterialRenderer* right = nullptr;
+    gl::MaterialRenderer* left = nullptr;
+  };
+  std::unordered_map<const mdl::EntityNode*, WheelRenderers> m_wheels;
+  // cars whose wheel model data was still loading (async resource) when last resolved;
+  // retried from retryPendingWheelRenderers whenever a resource batch is processed,
+  // because the chassis-model match in EntityRenderer::invalidateEntityModels cannot
+  // see the wheel model
+  std::unordered_set<const mdl::EntityNode*> m_pendingWheels;
 
   bool m_applyTinting = false;
   Color m_tintColor;
@@ -64,6 +88,7 @@ public:
   EntityModelRenderer(
     Logger& logger,
     mdl::EntityModelManager& entityModelManager,
+    gl::MaterialManager& materialManager,
     const mdl::EditorContext& editorContext);
   ~EntityModelRenderer() override;
 
@@ -97,6 +122,7 @@ public:
   void addEntity(const mdl::EntityNode& entityNode);
   void removeEntity(const mdl::EntityNode& entityNode);
   void updateEntity(const mdl::EntityNode& entityNode);
+  void retryPendingWheelRenderers();
   void clear();
 
   bool applyTinting() const;
@@ -110,6 +136,15 @@ public:
   void render(RenderBatch& renderBatch);
 
 private:
+  void updateWheelRenderers(const mdl::EntityNode& entityNode);
+  void renderWheels(
+    RenderContext& renderContext,
+    gl::ActiveShader& shader,
+    const mdl::EntityNode& entityNode,
+    const vm::mat4x4f& chassisTransform,
+    const WheelRenderers& wheels,
+    gl::ModelMaterialRenderFunc& renderFunc);
+
   void prepare(gl::Gl& gl, gl::VboManager& vboManager) override;
   void render(RenderContext& renderContext) override;
 };

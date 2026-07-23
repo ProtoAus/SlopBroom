@@ -38,6 +38,7 @@
 #include "kd/ranges/as_rvalue_view.h"
 #include "kd/ranges/to.h"
 #include "kd/result_fold.h"
+#include "kd/string_utils.h"
 
 #include <assimp/IOStream.hpp>
 #include <assimp/IOSystem.hpp>
@@ -48,6 +49,9 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <algorithm>
+#include <map>
+#include <optional>
 #include <ranges>
 
 namespace tb::mdl
@@ -935,6 +939,70 @@ Result<void> loadSceneFrame(
            });
 }
 
+// FTE ".skin" livery files (nettest): a model "models/outrun/car.iqm" may ship sibling
+// text files "models/outrun/car_<N>.skin", one per livery, each non-comment line
+// remapping one surface:
+//   <surfacename>,<game-relative texture path (usually no extension)>
+// In the game an entity's "skin" index N applies file _<N>.skin, so to make the FGD
+// model({..., "skin": skin}) index line up 1:1 with FTE, each surface a livery mentions
+// gets its skin list REPLACED with one material per livery.  Surfaces no livery mentions
+// keep their model-default skins (an out-of-range skin index falls back to skin 0 in
+// EntityModelData::buildRenderer, so they stay correct for every livery).
+std::vector<std::map<std::string, std::filesystem::path>> loadFteSkinLiveries(
+  const std::filesystem::path& modelPath, const fs::FileSystem& fs)
+{
+  auto liveries = std::vector<std::map<std::string, std::filesystem::path>>{};
+
+  const auto trim = [](std::string s) {
+    const auto b = s.find_first_not_of(" \t\r\n");
+    const auto e = s.find_last_not_of(" \t\r\n");
+    return b == std::string::npos ? std::string{} : s.substr(b, e - b + 1);
+  };
+
+  const auto dir = modelPath.parent_path();
+  const auto stem = modelPath.stem().string();
+  for (size_t n = 0; n < 32; ++n)
+  {
+    // FTE liveries are a contiguous run from _0; stop at the first gap
+    const auto skinPath = dir / fmt::format("{}_{}.skin", stem, n);
+    if (fs.pathInfo(skinPath) != fs::PathInfo::File)
+    {
+      break;
+    }
+
+    auto remaps = std::map<std::string, std::filesystem::path>{};
+    if (const auto file =
+          fs.openFile(skinPath) | kdl::value_or(std::shared_ptr<fs::File>{}))
+    {
+      auto reader = file->reader().buffer();
+      for (const auto& line : kdl::str_split(reader.stringView(), "\r\n"))
+      {
+        const auto comma = line.find(',');
+        if (line.starts_with("//") || comma == std::string::npos)
+        {
+          continue;
+        }
+        auto surface = trim(line.substr(0, comma));
+        auto texture = trim(line.substr(comma + 1));
+        if (!surface.empty() && !texture.empty())
+        {
+          try
+          {
+            remaps.insert_or_assign(
+              std::move(surface), kdl::parse_utf8_path(texture));
+          }
+          catch (const std::system_error&)
+          {
+            // unrepresentable path in this locale -- skip the line
+          }
+        }
+      }
+    }
+    liveries.push_back(std::move(remaps));
+  }
+  return liveries;
+}
+
 } // namespace
 
 bool canLoadAssimpModel(const std::filesystem::path& path)
@@ -992,13 +1060,60 @@ Result<EntityModelData> loadAssimpModel(
     // if we have no animations, always load 1 frame for the reference model
     const auto numSequences = std::max(scene->mNumAnimations, 1u);
 
+    // FTE .skin livery files shipped next to the model (see loadFteSkinLiveries)
+    const auto liveries = loadFteSkinLiveries(path, fs);
+
     // create a surface for each mesh in the scene and assign the skins/materials to it
     const auto numMeshes = scene->mNumMeshes;
     for (size_t i = 0; i < numMeshes; ++i)
     {
       const auto& mesh = scene->mMeshes[i];
 
-      auto& surface = data.addSurface(scene->mMeshes[i]->mName.data, numSequences);
+      const auto surfaceName = std::string{scene->mMeshes[i]->mName.data};
+      auto& surface = data.addSurface(surfaceName, numSequences);
+
+      // FTE liveries win over the model's own material for the surfaces they mention,
+      // one material per livery so the entity's skin index selects them 1:1
+      if (const auto mentioned = std::ranges::any_of(
+            liveries, [&](const auto& l) { return l.count(surfaceName) > 0u; });
+          mentioned)
+      {
+        auto liveryMaterials = std::vector<gl::Material>{};
+        liveryMaterials.reserve(liveries.size());
+        for (const auto& livery : liveries)
+        {
+          auto texture = std::optional<gl::Texture>{};
+          if (const auto it = livery.find(surfaceName); it != livery.end())
+          {
+            if (const auto resolved = resolveAssimpTexturePath(it->second, path, fs))
+            {
+              texture = loadTextureFromFileSystem(*resolved, fs, logger);
+            }
+            else
+            {
+              logger.warn() << fmt::format(
+                "FTE .skin livery: could not resolve texture '{}' for model '{}'",
+                it->second,
+                path);
+            }
+          }
+          else
+          {
+            // a livery that does not remap this surface keeps the model's own texture
+            // (FTE semantics); reload it rather than showing a fallback checkerboard
+            auto defaults =
+              loadTexturesForMaterial(*scene, mesh->mMaterialIndex, path, fs, logger);
+            if (!defaults.empty())
+            {
+              texture = std::move(defaults.front());
+            }
+          }
+          liveryMaterials.push_back(createMaterial(
+            texture ? std::move(*texture) : loadFallbackOrDefaultTexture(fs, logger)));
+        }
+        surface.setSkins(std::move(liveryMaterials));
+        continue;
+      }
 
       // an assimp mesh will only ever have one material, but a material can have
       // multiple alternatives (this is how assimp handles skins)

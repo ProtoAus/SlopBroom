@@ -142,6 +142,13 @@ public:
   const vm::bbox3f& bounds() const;
 
   /**
+   * Returns whether this frame carries any triangles for hit testing. A frame without
+   * triangles (empty model, points/lines only) can never produce a mesh hit, so pickers
+   * that would otherwise rely exclusively on the mesh should fall back to bounds.
+   */
+  bool hasTris() const { return !m_tris.empty(); }
+
+  /**
    * Intersects this frame with the given ray and returns the point of intersection.
    *
    * @param ray the ray to intersect

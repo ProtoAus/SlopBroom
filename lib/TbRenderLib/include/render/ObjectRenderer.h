@@ -68,10 +68,11 @@ public:
   ObjectRenderer(
     Logger& logger,
     mdl::EntityModelManager& entityModelManager,
+    gl::MaterialManager& materialManager,
     const mdl::EditorContext& editorContext,
     const BrushFilterT& brushFilter)
     : m_groupRenderer{editorContext}
-    , m_entityRenderer{logger, entityModelManager, editorContext}
+    , m_entityRenderer{logger, entityModelManager, materialManager, editorContext}
     , m_brushRenderer{brushFilter}
     , m_patchRenderer{editorContext}
   {

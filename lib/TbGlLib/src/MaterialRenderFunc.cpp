@@ -55,15 +55,24 @@ void DefaultMaterialRenderFunc::after(Gl& gl, const Material* material)
 }
 
 ModelMaterialRenderFunc::ModelMaterialRenderFunc(
-  const int minFilter, const int magFilter, ShaderProgram& shader, const Blend blend)
+  const int minFilter,
+  const int magFilter,
+  ShaderProgram& shader,
+  const Blend blend,
+  const Material* overrideMaterial)
   : DefaultMaterialRenderFunc{minFilter, magFilter}
   , m_shader{shader}
   , m_blend{blend}
+  , m_overrideMaterial{overrideMaterial}
 {
 }
 
 void ModelMaterialRenderFunc::before(Gl& gl, const Material* material)
 {
+  // The override (misc_external_mesh texture preview) replaces the model's own material
+  // everywhere; the substitution must be symmetric with after() so activate/deactivate pair.
+  material = m_overrideMaterial ? m_overrideMaterial : material;
+
   // Activates the material (which, for a material with its own blend func, pushes
   // GL_COLOR_BUFFER_BIT and sets glBlendFunc).
   DefaultMaterialRenderFunc::before(gl, material);
@@ -107,6 +116,8 @@ void ModelMaterialRenderFunc::before(Gl& gl, const Material* material)
 
 void ModelMaterialRenderFunc::after(Gl& gl, const Material* material)
 {
+  material = m_overrideMaterial ? m_overrideMaterial : material;
+
   if (m_translucent)
   {
     gl.popAttrib();

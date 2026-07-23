@@ -52,6 +52,10 @@ public:
  * sprites) blend smoothly instead of being hard alpha-tested. The per-entity `Blend` override
  * lets a caller force a mode for HL/Source env_sprite rendermodes; FromMaterial honours the
  * material's own blend func (translucent if it set one, masked/opaque otherwise).
+ *
+ * `overrideMaterial` (optional) substitutes EVERY material of the rendered model — used for
+ * the misc_external_mesh live preview, where the `_external_mesh_texture` property replaces
+ * whatever the .obj's own .mtl referenced (mirroring what qbsp bakes at compile time).
  */
 class ModelMaterialRenderFunc : public DefaultMaterialRenderFunc
 {
@@ -67,11 +71,16 @@ public:
 private:
   ShaderProgram& m_shader;
   Blend m_blend;
+  const Material* m_overrideMaterial = nullptr;
   bool m_translucent = false;
 
 public:
   ModelMaterialRenderFunc(
-    int minFilter, int magFilter, ShaderProgram& shader, Blend blend = Blend::FromMaterial);
+    int minFilter,
+    int magFilter,
+    ShaderProgram& shader,
+    Blend blend = Blend::FromMaterial,
+    const Material* overrideMaterial = nullptr);
 
   void before(Gl& gl, const Material* material) override;
   void after(Gl& gl, const Material* material) override;

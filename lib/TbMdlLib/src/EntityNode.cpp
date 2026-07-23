@@ -159,37 +159,108 @@ void EntityNode::doPick(
 {
   if (!hasChildren() && editorContext.visible(*this))
   {
-    const auto& myBounds = logicalBounds();
-    if (!myBounds.contains(ray.origin))
-    {
-      if (const auto distance = vm::intersect_ray_bbox(ray, myBounds))
-      {
-        const auto hitPoint = vm::point_at_distance(ray, *distance);
-        pickResult.addHit(Hit(EntityHitType, *distance, hitPoint, this));
-        return;
-      }
-    }
+    // Per-classname pick policy (nettest):
+    // - env_sprite showing a BILLBOARD (image sprite / .spr) picks ONLY its small FGD
+    //   box.  The displayed quad is the raw image's pixel size (often hundreds of
+    //   units) and is a fixed plane that does not follow the render-time billboard, so
+    //   picking it both blocks everything nearby and misses where the sprite visually
+    //   appears.  An env_sprite showing a real mesh model keeps normal picking.
+    // - prop_* / misc_external_mesh with a pickable model pick their actual mesh
+    //   triangles FIRST and never add a bbox hit in the 3D view.  In a crowded prop
+    //   scene the FGD boxes overlap and the closest box otherwise shadows the mesh the
+    //   user is pointing at.  (Model missing/unloaded/triangle-less or a degenerate
+    //   transform -> fall back to the box.)
+    const auto& classname = m_entity.classname();
+    const auto* modelFrame = m_entity.modelFrame();
 
-    // only if the bbox hit test failed do we hit test the model
-    if (const auto* modelFrame = m_entity.modelFrame())
-    {
-      // we transform the ray into the model's space
-      const auto defaultModelScaleExpression =
-        entityPropertyConfig().defaultModelScaleExpression;
-      const auto transform = m_entity.modelTransformation(defaultModelScaleExpression);
-      if (const auto inverse = vm::invert(transform))
+    const auto defaultModelScaleExpression =
+      entityPropertyConfig().defaultModelScaleExpression;
+    const auto transform = m_entity.modelTransformation(defaultModelScaleExpression);
+    const auto inverse = vm::invert(transform);
+
+    const auto* model = m_entity.model();
+    const auto* modelData = model ? model->data() : nullptr;
+    const auto billboard =
+      modelData && modelData->orientation() != mdl::Orientation::Oriented;
+
+    const auto spriteBoxPick =
+      classname == "env_sprite" && (!modelFrame || billboard);
+    const auto meshCapable = modelFrame && modelFrame->hasTris() && inverse.has_value();
+    const auto meshFirstPick =
+      !spriteBoxPick && meshCapable
+      && (classname.starts_with("prop_") || classname == "misc_external_mesh");
+
+    // hit test the model triangles; returns true when a hit was added
+    const auto pickMesh = [&]() {
+      if (!meshCapable)
       {
-        const auto transformedRay = vm::ray3f{ray.transform(*inverse)};
-        if (const auto distance = modelFrame->intersect(transformedRay))
+        return false;
+      }
+      // we transform the ray into the model's space
+      const auto transformedRay = vm::ray3f{ray.transform(*inverse)};
+      if (const auto distance = modelFrame->intersect(transformedRay))
+      {
+        // transform back to world space
+        const auto transformedHitPoint =
+          vm::vec3d{point_at_distance(transformedRay, *distance)};
+        const auto hitPoint = transform * transformedHitPoint;
+        // store the WORLD-space parametric distance -- the model-space t is wrong for
+        // scaled models and would mis-order this hit against other entities' hits
+        const auto worldDistance = vm::dot(hitPoint - ray.origin, ray.direction);
+        pickResult.addHit(Hit{EntityHitType, worldDistance, hitPoint, this});
+        return true;
+      }
+      return false;
+    };
+
+    // hit test the FGD box; returns true when a hit was added
+    const auto pickBounds = [&]() {
+      const auto& myBounds = logicalBounds();
+      if (!myBounds.contains(ray.origin))
+      {
+        if (const auto distance = vm::intersect_ray_bbox(ray, myBounds))
         {
-          // transform back to world space
-          const auto transformedHitPoint =
-            vm::vec3d{point_at_distance(transformedRay, *distance)};
-          const auto hitPoint = transform * transformedHitPoint;
-          pickResult.addHit(Hit{EntityHitType, double(*distance), hitPoint, this});
+          const auto hitPoint = vm::point_at_distance(ray, *distance);
+          pickResult.addHit(Hit(EntityHitType, *distance, hitPoint, this));
+          return true;
         }
       }
+      return false;
+    };
+
+    if (meshFirstPick)
+    {
+      if (!pickMesh())
+      {
+        // The 2D views cast axis-aligned orthographic rays; a perfectly flat mesh
+        // edge-on to such a ray can never intersect, so fall back to the FGD box THERE
+        // to keep the prop clickable/draggable.  The 3D view (never axis-aligned in
+        // practice) keeps strict mesh-only picking so overlapping FGD boxes cannot
+        // shadow the mesh the user is pointing at.
+        const auto ad = vm::abs(ray.direction);
+        const auto epsilon = 1e-6;
+        const auto nearZero = (ad.x() < epsilon) + (ad.y() < epsilon) + (ad.z() < epsilon);
+        if (nearZero >= 2)
+        {
+          pickBounds();
+        }
+      }
+      return;
     }
+
+    if (pickBounds())
+    {
+      return;
+    }
+
+    if (spriteBoxPick)
+    {
+      // never fall through to the oversized, billboard-mismatched sprite quad
+      return;
+    }
+
+    // legacy behavior: the model triangles only when the bbox test failed
+    pickMesh();
   }
 }
 

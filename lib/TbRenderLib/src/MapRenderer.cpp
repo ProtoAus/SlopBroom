@@ -170,6 +170,7 @@ std::unique_ptr<ObjectRenderer> createDefaultRenderer(mdl::Map& map)
   auto renderer = std::make_unique<ObjectRenderer>(
     map.logger(),
     map.entityModelManager(),
+    map.materialManager(),
     map.editorContext(),
     UnselectedBrushRendererFilter{map.editorContext()});
   // Only the default renderer tints by visgroup color; selection/locked keep their own.
@@ -182,6 +183,7 @@ std::unique_ptr<ObjectRenderer> createSelectionRenderer(mdl::Map& map)
   return std::make_unique<ObjectRenderer>(
     map.logger(),
     map.entityModelManager(),
+    map.materialManager(),
     map.editorContext(),
     SelectedBrushRendererFilter{map.editorContext()});
 }
@@ -191,6 +193,7 @@ std::unique_ptr<ObjectRenderer> createLockRenderer(mdl::Map& map)
   return std::make_unique<ObjectRenderer>(
     map.logger(),
     map.entityModelManager(),
+    map.materialManager(),
     map.editorContext(),
     LockedBrushRendererFilter{map.editorContext()});
 }

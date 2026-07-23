@@ -34,6 +34,11 @@ namespace tb
 {
 class Logger;
 
+namespace gl
+{
+class MaterialManager;
+}
+
 namespace mdl
 {
 class EditorContext;
@@ -87,6 +92,7 @@ public:
   EntityRenderer(
     Logger& logger,
     mdl::EntityModelManager& entityModelManager,
+    gl::MaterialManager& materialManager,
     const mdl::EditorContext& editorContext);
 
   /**

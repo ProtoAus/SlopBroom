@@ -77,10 +77,11 @@ private:
 EntityRenderer::EntityRenderer(
   Logger& logger,
   mdl::EntityModelManager& entityModelManager,
+  gl::MaterialManager& materialManager,
   const mdl::EditorContext& editorContext)
   : m_entityModelManager{entityModelManager}
   , m_editorContext{editorContext}
-  , m_modelRenderer{logger, m_entityModelManager, m_editorContext}
+  , m_modelRenderer{logger, m_entityModelManager, materialManager, m_editorContext}
 {
 }
 
@@ -141,6 +142,11 @@ void EntityRenderer::invalidateEntityModels(
       invalidateEntity(*entityNode);
     }
   }
+
+  // the match above only sees each entity's CHASSIS model; a prop_car whose wheel
+  // model data finished loading in this batch is invisible to it, so retry the cars
+  // whose wheel renderers were still pending
+  m_modelRenderer.retryPendingWheelRenderers();
 }
 
 void EntityRenderer::setShowOverlays(const bool showOverlays)
