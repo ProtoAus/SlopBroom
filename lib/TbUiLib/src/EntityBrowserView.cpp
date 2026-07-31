@@ -384,6 +384,9 @@ void EntityBrowserView::renderModels(
   // translucent sprite thumbnail would vanish. The render func flips EnableMasked per material.
   shader.set("EnableMasked", true);
   shader.set("RenderAmt", 1.0f);
+  // Light the thumbnails. Model vertices carry no normals, so the shader derives a geometric
+  // one per pixel; see EntityModel.fragsh. Off in the 3D views.
+  shader.set("ShadeModel", true);
 
   shader.set("CameraPosition", CameraPosition);
   shader.set("CameraDirection", CameraDirection);

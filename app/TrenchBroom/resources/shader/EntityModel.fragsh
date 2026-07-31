@@ -33,9 +33,59 @@ uniform bool EnableMasked;
 // visible effect when the material is being blended.
 uniform float RenderAmt;
 
+// Directional shading for the browser thumbnails. Entity model vertices are P3UV2 -- position
+// and UV only, no normal -- so there is nothing to light with, which is why previews render
+// dead flat. Rather than widen the vertex format for every model format (and every model's
+// VBO), derive a per-pixel geometric normal from the screen-space derivatives of the
+// interpolated world position. It is faceted rather than smooth, but props are mostly
+// hard-surface, and it costs nothing in memory or load time.
+//
+// Off for the 3D views, which deliberately show models at map brightness.
+uniform bool ShadeModel;
+// Same uniforms the vertex stage declares; GLSL links them as one.
+uniform vec3 CameraDirection;
+uniform int Orientation;
+
 varying vec4 worldCoordinates;
 
 vec3 applySoftMapBoundsTint(vec3 inputFragColor, vec3 worldCoords);
+
+float modelShading()
+{
+  // dFdx/dFdy are core in GLSL 1.20.
+  vec3 faceNormal = cross(dFdx(worldCoordinates.xyz), dFdy(worldCoordinates.xyz));
+
+  // A triangle can be edge-on or degenerate in screen space, where the cross product is zero
+  // and normalize() would return NaN and blow the pixel out. Fall back to unshaded.
+  float len = length(faceNormal);
+  if (len < 1e-8)
+  {
+    return 1.0;
+  }
+
+  // The cross product's sign depends on winding, so flip the normal toward the viewer rather
+  // than assuming one.
+  vec3 normal = faceNormal / len;
+  if (dot(normal, -CameraDirection) < 0.0)
+  {
+    normal = -normal;
+  }
+
+  // Key light from the upper left, toward the viewer -- the conventional three-quarter setup,
+  // and it lines up with the fixed -30/+20 degree viewing rotation the browsers use. Fixed in
+  // world space, so the light stays put as you rotate a prop rather than sliding with it.
+  vec3 keyDirection = normalize(vec3(0.55, -0.55, 0.63));
+
+  // Half-lambert: softer falloff than raw N.L and never fully black, which keeps the unlit
+  // side of a prop readable instead of a silhouette.
+  float key = dot(normal, keyDirection) * 0.5 + 0.5;
+  key *= key;
+
+  // A weak fill from the opposite side lifts the shadow side without flattening the form.
+  float fill = max(dot(normal, -keyDirection), 0.0) * 0.15;
+
+  return mix(0.62, 1.18, key) + fill;
+}
 
 void main()
 {
@@ -44,6 +94,16 @@ void main()
   if (EnableMasked && texel.a < 0.5)
   {
     discard;
+  }
+
+  // Orientation 3 is Oriented -- the only mode where getModelMatrix() returns ModelMatrix
+  // unchanged, so it is the only one where worldCoordinates matches the geometry actually
+  // drawn. The billboard modes build their matrix from the camera basis in the vertex stage,
+  // so a normal derived from worldCoordinates would be meaningless for them -- and they are
+  // flat cards facing the viewer, which shading would do nothing for anyway.
+  if (ShadeModel && Orientation == 3)
+  {
+    texel.rgb *= modelShading();
   }
 
   float outAlpha = texel.a;

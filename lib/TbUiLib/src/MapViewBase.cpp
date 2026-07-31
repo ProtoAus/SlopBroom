@@ -957,8 +957,17 @@ void MapViewBase::refreshViews()
 
 void MapViewBase::initializeGL()
 {
-  if (doInitializeGL())
+  doInitializeGL();
+
+  // GlManager::initialize returns false when GL was ALREADY initialised, and the first
+  // RenderView to realise is often an inspector browser rather than a map view -- so keying
+  // this block on that return value made it log only when a map view happened to win the
+  // race. The info is process-wide (GlManager::m_glInfo is static), so log it exactly once.
+  static auto loggedGlInfo = false;
+  if (!loggedGlInfo && m_appController.glManager().initialized())
   {
+    loggedGlInfo = true;
+
     const auto& glInfo = m_appController.glManager().glInfo();
 
     auto& logger = m_document.logger();

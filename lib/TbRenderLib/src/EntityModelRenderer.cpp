@@ -311,6 +311,10 @@ void EntityModelRenderer::render(RenderContext& renderContext)
     // left at the GLSL default (0.0) or a blended material would vanish.
     shader.set("EnableMasked", true);
     shader.set("RenderAmt", 1.0f);
+    // The browsers light their thumbnails; the 3D views show models at map brightness. Set it
+    // explicitly rather than relying on the default -- uniforms persist per program, so
+    // whichever view drew last would otherwise decide.
+    shader.set("ShadeModel", false);
     shader.set("ShowSoftMapBounds", !renderContext.softMapBounds().is_empty());
     shader.set("SoftMapBoundsMin", renderContext.softMapBounds().min);
     shader.set("SoftMapBoundsMax", renderContext.softMapBounds().max);
