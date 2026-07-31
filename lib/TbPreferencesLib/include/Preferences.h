@@ -228,6 +228,12 @@ inline auto RendererFontPath = Preference<std::filesystem::path>{
 inline auto RendererFontSize = Preference<int>{"render/Font size", 13};
 
 inline auto BrowserFontSize = Preference<int>{"Browser/Font size", 13};
+
+// Root folder the prop model picker is scoped to (its folder dropdown + recursive search only
+// list models under here). Default "models/props" keeps the picker to props; set it to "models"
+// to browse every model (player/weapon/etc.). Applies to the prop `model` picker only, not env_sprite.
+inline auto ModelPickerBaseFolder =
+  Preference<std::filesystem::path>{"Browser/Model picker base folder", "models/props"};
 inline auto BrowserTextColor =
   Preference<Color>{"Browser/Text color", RgbF{1.0f, 1.0f, 1.0f}};
 inline auto BrowserSubTextColor =

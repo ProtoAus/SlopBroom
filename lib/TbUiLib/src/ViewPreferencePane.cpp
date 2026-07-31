@@ -234,6 +234,12 @@ QWidget* ViewPreferencePane::createViewPreferences()
   scaleValidator->setLocale(QLocale::c());
   m_defaultTextureScaleCombo->setValidator(scaleValidator);
 
+  m_modelPickerBaseFolder = new QLineEdit{};
+  m_modelPickerBaseFolder->setToolTip(
+    "Root folder the prop model picker is scoped to (its folder list + search). "
+    "Default 'models/props'; set to 'models' to browse every model.");
+  m_modelPickerBaseFolder->setPlaceholderText("models/props");
+
   auto* layout = new FormWithSectionsLayout{};
   layout->setContentsMargins(
     LayoutConstants::DialogOuterMargin,
@@ -266,6 +272,9 @@ QWidget* ViewPreferencePane::createViewPreferences()
 
   layout->addSection("Brush Defaults");
   layout->addRow("Default texture scale", m_defaultTextureScaleCombo);
+
+  layout->addSection("Model Browser");
+  layout->addRow("Prop picker folder", m_modelPickerBaseFolder);
 
   viewBox->setLayout(layout);
 
@@ -348,6 +357,11 @@ void ViewPreferencePane::bindEvents()
     &QLineEdit::editingFinished,
     this,
     &ViewPreferencePane::defaultTextureScaleChanged);
+  connect(
+    m_modelPickerBaseFolder,
+    &QLineEdit::editingFinished,
+    this,
+    &ViewPreferencePane::modelPickerBaseFolderChanged);
 }
 
 bool ViewPreferencePane::canResetToDefaults()
@@ -373,6 +387,7 @@ void ViewPreferencePane::doResetToDefaults()
   prefs.resetToDefault(Preferences::MaterialBrowserIconSize);
   prefs.resetToDefault(Preferences::RendererFontSize);
   prefs.resetToDefault(Preferences::DefaultTextureScale);
+  prefs.resetToDefault(Preferences::ModelPickerBaseFolder);
 }
 
 void ViewPreferencePane::updateControls()
@@ -457,6 +472,10 @@ void ViewPreferencePane::updateControls()
     prefs.getPendingValue(Preferences::DefaultTextureScale);
   m_defaultTextureScaleCombo->setCurrentText(
     defaultTextureScale > 0.0f ? QString::number(defaultTextureScale) : "Game default");
+
+  const auto blocker = QSignalBlocker{m_modelPickerBaseFolder};
+  m_modelPickerBaseFolder->setText(QString::fromStdString(
+    prefs.getPendingValue(Preferences::ModelPickerBaseFolder).generic_string()));
 }
 
 bool ViewPreferencePane::validate()
@@ -615,6 +634,19 @@ void ViewPreferencePane::defaultTextureScaleChanged()
   const auto blocker = QSignalBlocker{m_defaultTextureScaleCombo};
   m_defaultTextureScaleCombo->setCurrentText(
     stored > 0.0f ? QString::number(stored) : "Game default");
+}
+
+void ViewPreferencePane::modelPickerBaseFolderChanged()
+{
+  auto& prefs = PreferenceManager::instance();
+  const auto text = m_modelPickerBaseFolder->text().trimmed();
+  // Empty -> restore the default (models/props). Otherwise store the typed game-relative folder,
+  // normalized to forward slashes. The prop picker reads this live on its next reload.
+  const auto folder = text.isEmpty() ? std::filesystem::path{"models/props"}
+                                     : std::filesystem::path{text.toStdString()};
+  prefs.set(Preferences::ModelPickerBaseFolder, folder);
+  const auto blocker = QSignalBlocker{m_modelPickerBaseFolder};
+  m_modelPickerBaseFolder->setText(QString::fromStdString(folder.generic_string()));
 }
 
 } // namespace tb::ui

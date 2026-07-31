@@ -54,6 +54,11 @@ class SmartModelEditor : public SmartPropertyEditor
 private:
   std::vector<std::filesystem::path> m_roots;
   std::vector<std::filesystem::path> m_extensions;
+  // When true, the browse root comes from the Preferences::ModelPickerBaseFolder pref (resolved
+  // live in reloadFolders) instead of m_roots — used for the prop picker so the user can scope it
+  // to models/props. env_sprite keeps its fixed m_roots.
+  bool m_usePickerBaseFolder = false;
+  std::filesystem::path m_baseFolder; // resolved browse root (for the "All folders" recursive search)
   QComboBox* m_folderChoice = nullptr;
   QComboBox* m_extensionChoice = nullptr;
   QLineEdit* m_filterBox = nullptr;
@@ -65,12 +70,14 @@ private:
 public:
   // roots: the asset folders to browse, e.g. {"models"} for props or {"models","sprites"}
   // for env_sprite. The folder dropdown lists every subfolder of these that contains a
-  // runtime model.
+  // runtime model. usePickerBaseFolder: root from the ModelPickerBaseFolder pref instead (prop
+  // picker only), enabling a user-set base folder + the recursive "All folders" search entry.
   SmartModelEditor(
     AppController& appController,
     MapDocument& document,
     std::vector<std::filesystem::path> roots,
     std::vector<std::filesystem::path> extensions,
+    bool usePickerBaseFolder,
     QWidget* parent = nullptr);
 
 private:

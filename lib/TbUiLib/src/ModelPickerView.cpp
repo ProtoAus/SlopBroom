@@ -143,6 +143,16 @@ void ModelPickerView::setExtensionFilter(std::filesystem::path extension)
   }
 }
 
+void ModelPickerView::setRecursive(bool recursive)
+{
+  if (recursive != m_recursive)
+  {
+    m_recursive = recursive;
+    invalidate();
+    update();
+  }
+}
+
 void ModelPickerView::doInitLayout(Layout& layout)
 {
   layout.setOuterMargin(5.0f);
@@ -167,16 +177,17 @@ void ModelPickerView::doReloadLayout(Layout& layout)
   }
 
   const auto& gameFs = m_document.map().gameFileSystem();
-  // Flat: only the selected folder's direct models. Never descend into subfolders (which
-  // for messy model trees can hold decompile-source files / crash-prone models). The folder
-  // dropdown lists every model-containing subfolder, so the user navigates one at a time.
-  auto paths = gameFs.find(
-                 m_folder,
-                 fs::TraversalMode::Flat,
-                 fs::makeExtensionPathMatcher(m_extensions))
+  // Flat (default): only the selected folder's direct models — never descend (a messy model tree
+  // can hold decompile-source / crash-prone models). Recursive: m_folder AND every subfolder, for
+  // the cross-subfolder "search all" mode. Recursive over a big base folder can enumerate thousands
+  // of models, so it is capped (below) to keep the eager 3D-thumbnail loader from flooding.
+  const auto traversal = m_recursive ? fs::TraversalMode::Recursive : fs::TraversalMode::Flat;
+  auto paths = gameFs.find(m_folder, traversal, fs::makeExtensionPathMatcher(m_extensions))
                | kdl::value_or(std::vector<std::filesystem::path>{});
   paths = kdl::vec_sort(std::move(paths));
 
+  constexpr auto MaxRecursiveModels = size_t{800};
+  auto added = size_t{0};
   for (const auto& modelPath : paths)
   {
     // Skip directories that happen to match a model extension (extension matcher ignores
@@ -192,11 +203,15 @@ void ModelPickerView::doReloadLayout(Layout& layout)
     {
       continue;
     }
-    addModelToLayout(layout, modelPath, font);
+    if (addModelToLayout(layout, modelPath, font) && m_recursive
+        && ++added >= MaxRecursiveModels)
+    {
+      break; // cap the recursive "search all" grid so the thumbnail loader can't flood
+    }
   }
 }
 
-void ModelPickerView::addModelToLayout(
+bool ModelPickerView::addModelToLayout(
   Layout& layout,
   const std::filesystem::path& modelPath,
   const gl::FontDescriptor& font)
@@ -209,7 +224,7 @@ void ModelPickerView::addModelToLayout(
          return kdl::ci::str_contains(name, pattern);
        }))
   {
-    return;
+    return false;
   }
 
   auto& map = m_document.map();
@@ -261,6 +276,7 @@ void ModelPickerView::addModelToLayout(
     rotatedBoundsSize.z(),
     actualSize.x(),
     static_cast<float>(font.size()) + 2.0f);
+  return true;
 }
 
 void ModelPickerView::resourcesWereProcessed(const std::vector<gl::ResourceId>&)

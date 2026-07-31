@@ -25,6 +25,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QLineEdit;
 
 namespace tb::ui
 {
@@ -48,6 +49,7 @@ private:
   QComboBox* m_materialBrowserIconSizeCombo = nullptr;
   QComboBox* m_rendererFontSizeCombo = nullptr;
   QComboBox* m_defaultTextureScaleCombo = nullptr;
+  QLineEdit* m_modelPickerBaseFolder = nullptr;
 
 public:
   explicit ViewPreferencePane(QWidget* parent = nullptr);
@@ -79,6 +81,7 @@ private slots:
   void materialBrowserIconSizeChanged(int index);
   void rendererFontSizeChanged(const QString& text);
   void defaultTextureScaleChanged();
+  void modelPickerBaseFolderChanged();
 };
 
 } // namespace tb::ui

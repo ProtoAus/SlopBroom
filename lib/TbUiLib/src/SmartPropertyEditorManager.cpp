@@ -164,7 +164,12 @@ void SmartPropertyEditorManager::createEditors()
              && nodes.front()->entity().classname().starts_with("prop_");
     },
     new SmartModelEditor{
-      m_appController, m_document, {"models"}, ModelPickerView::modelExtensions(), this});
+      m_appController,
+      m_document,
+      {"models"},
+      ModelPickerView::modelExtensions(),
+      true, // prop picker: root at the ModelPickerBaseFolder pref + enable recursive prop search
+      this});
   registerEditor(
     [](const auto& propertyKey, const auto& nodes) {
       // env_sprite picks a sprite (sprites/) or a model (models/) for its `model` key —
@@ -177,6 +182,7 @@ void SmartPropertyEditorManager::createEditors()
       m_document,
       {"models", "sprites"},
       ModelPickerView::spriteAndModelExtensions(),
+      false, // env_sprite keeps its fixed models+sprites roots (no base-folder pref)
       this});
   registerEditor(
     [](const auto&, const auto&) { return true; },

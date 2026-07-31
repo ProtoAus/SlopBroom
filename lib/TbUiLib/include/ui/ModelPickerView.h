@@ -88,6 +88,7 @@ private:
   std::filesystem::path m_folder;
   std::string m_filterText;
   std::filesystem::path m_extensionFilter; // empty = all extensions
+  bool m_recursive = false; // true = list models in m_folder AND all subfolders (search-all mode)
   vm::quatf m_rotation;
 
   NotifierConnection m_notifierConnection;
@@ -111,11 +112,15 @@ public:
   void setFolder(std::filesystem::path folder);
   void setFilterText(const std::string& filterText);
   void setExtensionFilter(std::filesystem::path extension);
+  // Recursive mode lists m_folder plus every subfolder under it (for a cross-subfolder search);
+  // flat mode (default) lists only m_folder's direct models.
+  void setRecursive(bool recursive);
 
 private:
   void doInitLayout(Layout& layout) override;
   void doReloadLayout(Layout& layout) override;
-  void addModelToLayout(
+  // -> true if the model passed the active filters and was added to the layout.
+  bool addModelToLayout(
     Layout& layout,
     const std::filesystem::path& modelPath,
     const gl::FontDescriptor& font);

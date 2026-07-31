@@ -26,6 +26,8 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
+#include "PreferenceManager.h"
+#include "Preferences.h"
 #include "fs/FileSystem.h"
 #include "fs/PathInfo.h"
 #include "fs/PathMatcher.h"
@@ -49,10 +51,12 @@ SmartModelEditor::SmartModelEditor(
   MapDocument& document,
   std::vector<std::filesystem::path> roots,
   std::vector<std::filesystem::path> extensions,
+  bool usePickerBaseFolder,
   QWidget* parent)
   : SmartPropertyEditor{document, parent}
   , m_roots{std::move(roots)}
   , m_extensions{std::move(extensions)}
+  , m_usePickerBaseFolder{usePickerBaseFolder}
 {
   createGui(appController);
 }
@@ -74,8 +78,10 @@ void SmartModelEditor::createGui(AppController& appController)
   browserPanel->setLayout(browserPanelSizer);
 
   m_folderChoice = new QComboBox{};
-  m_folderChoice->setToolTip(tr("Model folder (subfolders of models/)"));
+  m_folderChoice->setToolTip(tr("Model folder (type in the search box to search every subfolder)"));
   connect(m_folderChoice, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
+    // Selecting a folder always browses it flat; a live search term keeps filtering within it.
+    m_view->setRecursive(false);
     m_view->setFolder(m_folderChoice->currentData().toString().toStdString());
   });
 
@@ -94,7 +100,20 @@ void SmartModelEditor::createGui(AppController& appController)
 
   m_filterBox = createSearchBox();
   connect(m_filterBox, &QLineEdit::textEdited, this, [this]() {
-    m_view->setFilterText(m_filterBox->text().toStdString());
+    const auto text = m_filterBox->text().toStdString();
+    m_view->setFilterText(text);
+    // Prop picker: a non-empty search spans EVERY subfolder under the base folder (a real prop
+    // search); clearing it returns to browsing the currently-selected folder flat.
+    if (m_usePickerBaseFolder && !text.empty())
+    {
+      m_view->setRecursive(true);
+      m_view->setFolder(m_baseFolder.generic_string());
+    }
+    else
+    {
+      m_view->setRecursive(false);
+      m_view->setFolder(m_folderChoice->currentData().toString().toStdString());
+    }
   });
 
   auto* controlSizer = new QHBoxLayout{};
@@ -129,37 +148,61 @@ void SmartModelEditor::reloadFolders()
   const auto previous =
     m_folderChoice->count() > 0 ? m_folderChoice->currentData().toString() : QString{};
 
-  {
-    const auto blocker = QSignalBlocker{m_folderChoice};
-    m_folderChoice->clear();
-
-    // Discover every folder under the roots that actually contains a runtime model: one
-    // recursive find per root (enumeration only — never loads a model, so it can't crash),
-    // then group the matches by parent directory. Decompile/source-only folders (e.g. a
-    // folder of .smd) contain no runtime model and so don't appear.
-    const auto& gameFs = document().map().gameFileSystem();
+  const auto& gameFs = document().map().gameFileSystem();
+  // Discover every folder under a set of roots that actually contains a runtime model: one
+  // recursive find per root (enumeration only — never loads a model, so it can't crash), grouped
+  // by parent directory. Source-only folders (e.g. a folder of .smd) hold no runtime model and so
+  // don't appear.
+  const auto discover = [&](const std::vector<std::filesystem::path>& rs) {
     auto folders = std::vector<std::filesystem::path>{};
-    for (const auto& root : m_roots)
+    for (const auto& root : rs)
     {
       const auto modelPaths =
         gameFs.find(
-          root,
-          fs::TraversalMode::Recursive,
-          fs::makeExtensionPathMatcher(m_extensions))
+          root, fs::TraversalMode::Recursive, fs::makeExtensionPathMatcher(m_extensions))
         | kdl::value_or(std::vector<std::filesystem::path>{});
       for (const auto& modelPath : modelPaths)
       {
         folders.push_back(modelPath.parent_path());
       }
     }
-    folders = kdl::vec_sort_and_remove_duplicates(std::move(folders));
+    return kdl::vec_sort_and_remove_duplicates(std::move(folders));
+  };
 
+  // The prop picker roots at the ModelPickerBaseFolder pref (resolved live so it applies without a
+  // restart); env_sprite keeps its fixed roots. Fall back to m_roots if the pref folder is
+  // empty/absent in this game, so the picker is never blank.
+  auto roots = m_usePickerBaseFolder
+                 ? std::vector<std::filesystem::path>{pref(Preferences::ModelPickerBaseFolder)}
+                 : m_roots;
+  auto folders = discover(roots);
+  if (m_usePickerBaseFolder && folders.empty() && roots != m_roots)
+  {
+    roots = m_roots;
+    folders = discover(roots);
+  }
+  m_baseFolder = roots.empty() ? std::filesystem::path{} : roots.front();
+
+  {
+    const auto blocker = QSignalBlocker{m_folderChoice};
+    m_folderChoice->clear();
     for (const auto& dir : folders)
     {
-      const auto label = QString::fromStdString(dir.generic_string());
-      m_folderChoice->addItem(label, label);
+      // The item DATA is always the full gamedir-relative path (it drives setFolder). For the
+      // prop picker we shorten the visible LABEL to the path below the base folder, so the
+      // dropdown reads "industrial/mega" rather than restating "models/props/" on every row.
+      const auto fullPath = QString::fromStdString(dir.generic_string());
+      auto label = fullPath;
+      if (m_usePickerBaseFolder && !m_baseFolder.empty())
+      {
+        const auto rel = dir.lexically_relative(m_baseFolder).generic_string();
+        if (!rel.empty() && rel != "." && rel.rfind("..", 0) != 0)
+        {
+          label = QString::fromStdString(rel);
+        }
+      }
+      m_folderChoice->addItem(label, fullPath);
     }
-
     if (!previous.isEmpty())
     {
       if (const auto idx = m_folderChoice->findData(previous); idx >= 0)
@@ -171,6 +214,7 @@ void SmartModelEditor::reloadFolders()
 
   if (m_folderChoice->count() > 0)
   {
+    m_view->setRecursive(false);
     m_view->setFolder(m_folderChoice->currentData().toString().toStdString());
   }
 }
@@ -204,6 +248,7 @@ void SmartModelEditor::doUpdateVisual(const std::vector<mdl::EntityNodeBase*>& n
 
     const auto blocker = QSignalBlocker{m_folderChoice};
     m_folderChoice->setCurrentIndex(idx);
+    m_view->setRecursive(false);
     m_view->setFolder(m_folderChoice->currentData().toString().toStdString());
   }
 }
