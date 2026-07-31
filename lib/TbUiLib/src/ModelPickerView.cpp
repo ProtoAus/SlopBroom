@@ -68,12 +68,37 @@ ModelPickerView::ModelPickerView(
   , m_document{document}
   , m_extensions{std::move(extensions)}
 {
-  const auto hRotation = vm::quatf{vm::vec3f{0, 0, 1}, vm::to_radians(-30.0f)};
-  const auto vRotation = vm::quatf{vm::vec3f{0, 1, 0}, vm::to_radians(20.0f)};
-  m_rotation = vRotation * hRotation;
+  updateRotation();
 
   m_notifierConnection += m_document.resourcesWereProcessedNotifier.connect(
     this, &ModelPickerView::resourcesWereProcessed);
+}
+
+void ModelPickerView::updateRotation()
+{
+  const auto hRotation = vm::quatf{vm::vec3f{0, 0, 1}, vm::to_radians(-30.0f)};
+  const auto vRotation = vm::quatf{vm::vec3f{0, 1, 0}, vm::to_radians(20.0f)};
+  // The user's yaw is the INNERMOST rotation: it spins the model about its own vertical axis
+  // before the fixed three-quarter viewing rotation, so pressing rotate turns the prop rather
+  // than orbiting the camera around it. That matches the yaw written to the entity's angles.
+  const auto yawRotation = vm::quatf{
+    vm::vec3f{0, 0, 1}, vm::to_radians(90.0f * static_cast<float>(m_previewYawSteps))};
+  m_rotation = vRotation * hRotation * yawRotation;
+}
+
+void ModelPickerView::rotatePreview90()
+{
+  m_previewYawSteps = (m_previewYawSteps + 1) % 4;
+  updateRotation();
+  // The yaw is baked into each cell's transform in addModelToLayout, and the resulting rotated
+  // bounds are what the layout sizes cells from -- so this needs a full re-layout, not a redraw.
+  invalidate();
+  update();
+}
+
+int ModelPickerView::previewYawSteps() const
+{
+  return m_previewYawSteps;
 }
 
 ModelPickerView::~ModelPickerView()
@@ -161,7 +186,13 @@ void ModelPickerView::doInitLayout(Layout& layout)
   layout.setCellMargin(5.0f);
   layout.setCellWidth(93.0f, 93.0f);
   layout.setCellHeight(64.0f, 128.0f);
-  layout.setMaxUpScale(1.5f);
+  // Fit each prop to its cell. The picker is for identifying a prop, not for judging its
+  // size, and props here span three orders of magnitude (an 8-unit tin can next to a
+  // 120-unit van), so the old 1.5x cap left small props as ~24px specks in a 93x128 cell.
+  // This is deliberately NOT applied to EntityBrowserView, where relative scale between
+  // monsters and items is meaningful. The cap is finite rather than infinite as a backstop;
+  // addModelToLayout floors the item extents so the fit ratio can never divide by zero.
+  layout.setMaxUpScale(MaxUpScale);
 }
 
 void ModelPickerView::doReloadLayout(Layout& layout)
@@ -262,6 +293,13 @@ bool ModelPickerView::addModelToLayout(
   const auto rotatedBounds = bounds.transform(transform);
   const auto rotatedBoundsSize = rotatedBounds.size();
 
+  // Floor the extents the layout scales against. A prop that is flat on an axis (a sign, a
+  // decal sheet) has a zero extent there, and LayoutCell::doLayout divides the cell size by
+  // it -- which used to be masked by the old 1.5 maxUpScale clamp and would now yield inf,
+  // then a NaN item transform.
+  const auto itemWidth = std::max(rotatedBoundsSize.y(), MinItemExtent);
+  const auto itemHeight = std::max(rotatedBoundsSize.z(), MinItemExtent);
+
   layout.addItem(
     ModelCellData{
       modelPath,
@@ -272,8 +310,8 @@ bool ModelPickerView::addModelToLayout(
       transform,
       modelScale},
     name,
-    rotatedBoundsSize.y(),
-    rotatedBoundsSize.z(),
+    itemWidth,
+    itemHeight,
     actualSize.x(),
     static_cast<float>(font.size()) + 2.0f);
   return true;

@@ -27,6 +27,7 @@
 
 class QComboBox;
 class QLineEdit;
+class QPushButton;
 class QScrollBar;
 
 namespace tb
@@ -62,6 +63,7 @@ private:
   QComboBox* m_folderChoice = nullptr;
   QComboBox* m_extensionChoice = nullptr;
   QLineEdit* m_filterBox = nullptr;
+  QPushButton* m_rotateButton = nullptr;
   QScrollBar* m_scrollBar = nullptr;
   ModelPickerView* m_view = nullptr;
 
@@ -84,6 +86,7 @@ private:
   void createGui(AppController& appController);
   void reloadFolders();
   void onModelSelected(const std::filesystem::path& path);
+  void onRotate90();
   void doUpdateVisual(const std::vector<mdl::EntityNodeBase*>& nodes) override;
 };
 

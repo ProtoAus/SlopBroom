@@ -21,7 +21,9 @@
 
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QKeySequence>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
@@ -35,6 +37,7 @@
 #include "mdl/EntityNodeBase.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Entities.h"
+#include "mdl/Map_Geometry.h"
 #include "ui/MapDocument.h"
 #include "ui/ModelPickerView.h"
 #include "ui/SearchBox.h"
@@ -42,6 +45,10 @@
 
 #include "kd/result.h"
 #include "kd/vector_utils.h"
+
+#include "vm/bbox.h"
+#include "vm/scalar.h"
+#include "vm/vec.h"
 
 namespace tb::ui
 {
@@ -116,6 +123,12 @@ void SmartModelEditor::createGui(AppController& appController)
     }
   });
 
+  m_rotateButton = new QPushButton{tr("⟳ 90°")};
+  m_rotateButton->setToolTip(
+    tr("Rotate the previews 90° and turn the selected prop to match (Ctrl+R)"));
+  m_rotateButton->setShortcut(QKeySequence{tr("Ctrl+R")});
+  connect(m_rotateButton, &QPushButton::clicked, this, &SmartModelEditor::onRotate90);
+
   auto* controlSizer = new QHBoxLayout{};
   controlSizer->setContentsMargins(
     LayoutConstants::NarrowHMargin,
@@ -125,6 +138,7 @@ void SmartModelEditor::createGui(AppController& appController)
   controlSizer->setSpacing(LayoutConstants::NarrowHMargin);
   controlSizer->addWidget(m_folderChoice, 0);
   controlSizer->addWidget(m_extensionChoice, 0);
+  controlSizer->addWidget(m_rotateButton, 0);
   controlSizer->addWidget(m_filterBox, 1);
 
   auto* outerSizer = new QVBoxLayout{};
@@ -222,6 +236,23 @@ void SmartModelEditor::reloadFolders()
 void SmartModelEditor::onModelSelected(const std::filesystem::path& path)
 {
   setEntityProperty(document().map(), propertyKey(), path.generic_string());
+}
+
+void SmartModelEditor::onRotate90()
+{
+  m_view->rotatePreview90();
+
+  // Turn the selection to match, so the prop lands facing the way it previews. This goes
+  // through rotateSelection rather than writing "angles" directly: it is one undoable step
+  // and it routes through applyEntityRotation, which knows whether a given entity spells its
+  // orientation angle / angles / mangle.
+  auto& map = document().map();
+  if (const auto& bounds = map.selectionBounds())
+  {
+    // Rotate about the selection's own centre, matching the rotate tool. One prop -- the usual
+    // case here -- therefore spins in place; several selected props orbit their shared centre.
+    mdl::rotateSelection(map, bounds->center(), vm::vec3d{0, 0, 1}, vm::to_radians(90.0));
+  }
 }
 
 void SmartModelEditor::doUpdateVisual(const std::vector<mdl::EntityNodeBase*>& nodes)
