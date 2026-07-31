@@ -35,6 +35,9 @@
 #include "kd/set_temp.h"
 #include "kd/string_compare.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace tb::mdl
 {
 
@@ -72,9 +75,34 @@ Result<std::filesystem::path> findMaterialFile(
       kdl::path_remove_extension(materialPath.filename()).string() + ".*"),
     extensionMatcher);
 
+  // When one stem exists in several formats, the winner must be the one listed EARLIEST in
+  // `extensions`, not whichever the filesystem happened to enumerate first. Enumeration order
+  // is mount order (VirtualFileSystem::doFind walks mounts forward, and loose directories are
+  // mounted before their packages), so taking candidates.front() silently preferred a loose
+  // .png over the same texture packed as .dds -- the opposite of the caller's stated priority
+  // and the opposite of what openFile does. Rank explicitly instead.
+  const auto extensionRank = [&](const std::filesystem::path& path) {
+    const auto ext = kdl::path_to_lower(path.extension());
+    const auto it = std::ranges::find_if(extensions, [&](const auto& candidate) {
+      return kdl::path_to_lower(candidate) == ext;
+    });
+    return std::distance(extensions.begin(), it);
+  };
+
   return fs.find(materialPath.parent_path(), fs::TraversalMode::Flat, matcher)
-         | kdl::transform([&](const auto& candidates) {
-             return !candidates.empty() ? candidates.front() : materialPath;
+         | kdl::transform([&](const auto& candidates) -> std::filesystem::path {
+             if (candidates.empty())
+             {
+               return materialPath;
+             }
+             if (extensions.empty())
+             {
+               return candidates.front();
+             }
+             return *std::ranges::min_element(
+               candidates, [&](const auto& lhs, const auto& rhs) {
+                 return extensionRank(lhs) < extensionRank(rhs);
+               });
            });
 }
 

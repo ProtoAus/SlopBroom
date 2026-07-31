@@ -967,6 +967,13 @@ void MapViewBase::initializeGL()
     logger.info() << "Depth buffer bits: " << depthBits();
     logger.info() << "Multisampling "
                   << kdl::str_select(multisample(), "enabled", "disabled");
+    // Worth logging: without BPTC every BC7 .dds is CPU-decoded to RGBA and costs four times
+    // the video memory, so this line is the first thing to check if textures blow up VRAM.
+    logger.info() << "BC7 texture compression (BPTC) "
+                  << kdl::str_select(
+                       gl::supportsBptc(),
+                       "supported - BC7 .dds uploaded as-is",
+                       "NOT supported - BC7 .dds decoded to RGBA (4x memory)");
   }
 }
 

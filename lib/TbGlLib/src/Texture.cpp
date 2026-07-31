@@ -43,19 +43,11 @@ auto makeTextureLoadedState(
   const GLenum format,
   std::vector<TextureBuffer> buffers)
 {
-  const auto compressed = isCompressedFormat(format);
-  [[maybe_unused]] const auto bytesPerPixel =
-    compressed ? 0U : bytesPerPixelForFormat(format);
-  [[maybe_unused]] const auto blockSize = compressed ? blockSizeForFormat(format) : 0U;
-
   for (size_t level = 0; level < buffers.size(); ++level)
   {
-    [[maybe_unused]] const auto mipSize = sizeAtMipLevel(width, height, level);
-    [[maybe_unused]] const auto numBytes =
-      compressed ? (blockSize * std::max(size_t(1), mipSize.x() / 4)
-                    * std::max(size_t(1), mipSize.y() / 4))
-                 : (bytesPerPixel * mipSize.x() * mipSize.y());
-    contract_assert(buffers[level].size() >= numBytes);
+    // Shares mipDataSize with setMipBufferSize, so the check can never drift from the
+    // allocation it is checking.
+    contract_assert(buffers[level].size() >= mipDataSize(format, width, height, level));
   }
 
   return TextureLoadedState{std::move(buffers)};
@@ -93,7 +85,7 @@ auto uploadTexture(
     gl.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     gl.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   }
-  else
+  else if (!buffers.empty())
   {
     gl.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, GLint(buffers.size() - 1));
     useMipmap = buffers.size() > 1;

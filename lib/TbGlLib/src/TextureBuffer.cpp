@@ -73,8 +73,19 @@ vm::vec2s sizeAtMipLevel(const size_t width, const size_t height, const size_t l
 
 bool isCompressedFormat(const GLenum format)
 {
-  return format >= GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
-         && format <= GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+  // An explicit list rather than a numeric range: BPTC (0x8E8C) is nowhere near the S3TC
+  // block (0x83F1-0x83F3), and a range check silently excluded it -- which is why BC7 could
+  // never reach compressedTexImage2D and had to be CPU-decoded to RGBA at 4x the memory.
+  switch (format)
+  {
+  case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+  case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+  case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+  case GL_COMPRESSED_RGBA_BPTC_UNORM_ARB:
+    return true;
+  }
+
+  return false;
 }
 
 size_t blockSizeForFormat(const GLenum format)
@@ -87,11 +98,30 @@ size_t blockSizeForFormat(const GLenum format)
     return 8U;
   case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
   case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+  case GL_COMPRESSED_RGBA_BPTC_UNORM_ARB:
     return 16U;
   }
 
   // cannot happen
   return 0U;
+}
+
+size_t mipDataSize(
+  const GLenum format, const size_t width, const size_t height, const size_t level)
+{
+  const auto mipSize = sizeAtMipLevel(width, height, level);
+  if (!isCompressedFormat(format))
+  {
+    return bytesPerPixelForFormat(format) * mipSize.x() * mipSize.y();
+  }
+
+  // Block counts must round UP: a 6-texel-wide level occupies two 4x4 block columns, not one.
+  // This used to divide by 4 and floor, which under-allocates for any non-power-of-two
+  // compressed level. Every power-of-two size happens to be safe (4/4=1, 2/4->1, 1/4->1), so
+  // the bug was latent -- but it would corrupt the heap on the first NPOT compressed texture.
+  const auto blocksX = (mipSize.x() + 3) / 4;
+  const auto blocksY = (mipSize.y() + 3) / 4;
+  return blockSizeForFormat(format) * blocksX * blocksY;
 }
 
 size_t bytesPerPixelForFormat(const GLenum format)
@@ -117,18 +147,10 @@ void setMipBufferSize(
   const size_t height,
   const GLenum format)
 {
-  const auto compressed = isCompressedFormat(format);
-  const auto bytesPerPixel = compressed ? 0U : bytesPerPixelForFormat(format);
-  const auto blockSize = compressed ? blockSizeForFormat(format) : 0U;
-
   buffers.resize(mipLevels);
   for (size_t level = 0u; level < buffers.size(); ++level)
   {
-    const auto mipSize = sizeAtMipLevel(width, height, level);
-    const auto numBytes = compressed ? (blockSize * std::max(size_t(1), mipSize.x() / 4)
-                                        * std::max(size_t(1), mipSize.y() / 4))
-                                     : (bytesPerPixel * mipSize.x() * mipSize.y());
-    buffers[level] = TextureBuffer{numBytes};
+    buffers[level] = TextureBuffer{mipDataSize(format, width, height, level)};
   }
 }
 

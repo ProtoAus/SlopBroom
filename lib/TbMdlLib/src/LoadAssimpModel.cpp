@@ -32,6 +32,7 @@
 #include "gl/Texture.h"
 #include "mdl/BrushFaceAttributes.h"
 #include "mdl/LoadFreeImageTexture.h"
+#include "mdl/LoadTexture.h"
 #include "mdl/MaterialUtils.h"
 
 #include "kd/path_utils.h"
@@ -254,18 +255,22 @@ gl::Texture loadFallbackOrDefaultTexture(const fs::FileSystem& fs, Logger& logge
 gl::Texture loadTextureFromFileSystem(
   const std::filesystem::path& path, const fs::FileSystem& fs, Logger& logger)
 {
-  return fs.openFile(path) | kdl::and_then([](auto file) {
-           auto reader = file->reader().buffer();
-           return loadFreeImageTexture(reader);
-         })
+  // Dispatch by extension rather than going straight to FreeImage: FreeImage's DDS plugin
+  // predates the DX10 header and understands only DXT1/3/5, so a BC7 .dds skin would fail
+  // into a checkerboard here. loadTexture routes .dds to the real DDS loader (which uploads
+  // BC7 natively where the driver allows) and leaves png/tga/jpg/bmp on the FreeImage path.
+  // No palette is needed -- no palette-indexed format is in ModelTextureExtensions.
+  return loadTexture(path, path.stem().string(), fs, std::nullopt)
          | kdl::or_else(makeReadTextureErrorHandler(fs, logger)) | kdl::value();
 }
 
-// Image formats a model skin can be stored as. Model skins are images regardless of the
-// game's wad-texture extensions (e.g. ".C" for Half-Life), so we search for these rather
-// than the game's materialConfig.extensions.
+// Image formats a model skin can be stored as, in PRIORITY order. Model skins are images
+// regardless of the game's wad-texture extensions (e.g. ".C" for Half-Life), so we search for
+// these rather than the game's materialConfig.extensions -- but the order matters, and
+// findMaterialFile honours it. .dds leads because a packed BC7 .dds costs a quarter of the
+// memory of the same texture as a loose .png and is what the mod actually ships.
 const auto ModelTextureExtensions = std::vector<std::filesystem::path>{
-  ".png", ".tga", ".jpg", ".jpeg", ".bmp", ".dds"};
+  ".dds", ".png", ".tga", ".jpg", ".jpeg", ".bmp"};
 
 // Resolves an Assimp/IQM external texture reference to an actual file on disk. The embedded
 // material name (e.g. "textures/nature/fern_1") is game-root-relative per the engine's
@@ -1034,6 +1039,17 @@ Result<EntityModelData> loadAssimpModel(
     return gl::Material{"", std::move(textureResource)};
   };
 
+  // One TextureResource per distinct skin, shared by every livery that resolves to it. FTE
+  // liveries only remap the surfaces they name, so most liveries of a model reuse the same
+  // images -- and the outrun car's 8 liveries were decoding and uploading identical textures 8
+  // times over. Sharing is safe because Texture::upload and Texture::drop are both idempotent
+  // (each returns the existing state unchanged), and EntityModelSurface calls them per skin.
+  auto liveryTextureCache =
+    std::map<std::filesystem::path, std::shared_ptr<gl::TextureResource>>{};
+  // The same, for the model's own texture when a livery leaves a surface alone. Keyed by
+  // Assimp material index because that is what identifies "this surface's default skin".
+  auto defaultTextureCache = std::map<unsigned int, std::shared_ptr<gl::TextureResource>>{};
+
   try
   {
     constexpr auto assimpFlags = aiProcess_Triangulate | aiProcess_JoinIdenticalVertices
@@ -1082,12 +1098,17 @@ Result<EntityModelData> loadAssimpModel(
         liveryMaterials.reserve(liveries.size());
         for (const auto& livery : liveries)
         {
-          auto texture = std::optional<gl::Texture>{};
+          auto resource = std::shared_ptr<gl::TextureResource>{};
           if (const auto it = livery.find(surfaceName); it != livery.end())
           {
             if (const auto resolved = resolveAssimpTexturePath(it->second, path, fs))
             {
-              texture = loadTextureFromFileSystem(*resolved, fs, logger);
+              auto& cached = liveryTextureCache[*resolved];
+              if (!cached)
+              {
+                cached = createTextureResource(loadTextureFromFileSystem(*resolved, fs, logger));
+              }
+              resource = cached;
             }
             else
             {
@@ -1100,16 +1121,22 @@ Result<EntityModelData> loadAssimpModel(
           else
           {
             // a livery that does not remap this surface keeps the model's own texture
-            // (FTE semantics); reload it rather than showing a fallback checkerboard
-            auto defaults =
-              loadTexturesForMaterial(*scene, mesh->mMaterialIndex, path, fs, logger);
-            if (!defaults.empty())
+            // (FTE semantics); reuse it rather than reloading or showing a checkerboard
+            auto& cached = defaultTextureCache[mesh->mMaterialIndex];
+            if (!cached)
             {
-              texture = std::move(defaults.front());
+              auto defaults =
+                loadTexturesForMaterial(*scene, mesh->mMaterialIndex, path, fs, logger);
+              if (!defaults.empty())
+              {
+                cached = createTextureResource(std::move(defaults.front()));
+              }
             }
+            resource = cached;
           }
-          liveryMaterials.push_back(createMaterial(
-            texture ? std::move(*texture) : loadFallbackOrDefaultTexture(fs, logger)));
+          liveryMaterials.push_back(
+            resource ? gl::Material{"", std::move(resource)}
+                     : createMaterial(loadFallbackOrDefaultTexture(fs, logger)));
         }
         surface.setSkins(std::move(liveryMaterials));
         continue;

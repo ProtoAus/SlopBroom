@@ -41,6 +41,15 @@ struct GlInfo
   std::string version;
 };
 
+/**
+ * True if the driver exposes ARB_texture_compression_bptc, i.e. BC7 blocks can be uploaded
+ * as-is instead of being CPU-decoded to RGBA at four times the size.
+ *
+ * Queried once during GL initialisation and read-only afterwards, because the texture
+ * loaders that need it run on worker threads with no GL context of their own.
+ */
+bool supportsBptc();
+
 using FindResourceFunc =
   std::function<std::filesystem::path(const std::filesystem::path&)>;
 

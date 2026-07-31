@@ -53,6 +53,10 @@ target_link_libraries(TbGlLib
   PRIVATE
     CompilerConfig
     PrecompileStdHeaders
+    # src/TextureBuffer.cpp calls FreeImage directly (resizeMips). The app only linked because
+    # TbMdlLib happens to pull FreeImage in; anything linking TbGlLib on its own -- the test
+    # target, for one -- failed to resolve those symbols. Declare the dependency where it is.
+    freeimage::FreeImage
     freetype
   PUBLIC
     fmt::fmt-header-only

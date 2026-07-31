@@ -29,17 +29,45 @@
 
 #include "kd/result_fold.h"
 
+#include <atomic>
+#include <cstdlib>
+#include <string>
+
 namespace tb::gl
 {
 namespace
 {
 
+// Read by texture loaders on worker threads, written once from GL initialisation on the main
+// thread, hence the atomic. Defaults to false so that if a load ever raced ahead of GL
+// initialisation the result is the old, correct-but-larger CPU decode rather than a bad upload.
+std::atomic<bool> g_supportsBptc{false};
+
+std::string glStringOrEmpty(Gl& gl, const GLenum name)
+{
+  // TestGl::getString returns nullptr; constructing a std::string from that is UB.
+  const auto* str = reinterpret_cast<const char*>(gl.getString(name));
+  return str ? std::string{str} : std::string{};
+}
+
 GlInfo initializeGlInfo(Gl& gl)
 {
+  // Qt asks for a 2.1 compatibility context, but drivers hand back their highest compatible
+  // version (4.6 on this hardware) with the full extension set, so BPTC is generally there
+  // despite the requested version. Detect it rather than assuming either way.
+  //
+  // Setting TB_DISABLE_BPTC forces the CPU-decode fallback, for comparing memory use or for
+  // working around a driver whose BPTC support is advertised but broken.
+  const auto extensions = glStringOrEmpty(gl, GL_EXTENSIONS);
+  const auto disabled = std::getenv("TB_DISABLE_BPTC") != nullptr;
+  g_supportsBptc.store(
+    !disabled && extensions.find("GL_ARB_texture_compression_bptc") != std::string::npos,
+    std::memory_order_relaxed);
+
   return {
-    reinterpret_cast<const char*>(gl.getString(GL_VENDOR)),
-    reinterpret_cast<const char*>(gl.getString(GL_RENDERER)),
-    reinterpret_cast<const char*>(gl.getString(GL_VERSION)),
+    glStringOrEmpty(gl, GL_VENDOR),
+    glStringOrEmpty(gl, GL_RENDERER),
+    glStringOrEmpty(gl, GL_VERSION),
   };
 }
 
@@ -79,6 +107,11 @@ void initializeShaders(Gl& gl, ShaderManager& shaderManager)
 }
 
 } // namespace
+
+bool supportsBptc()
+{
+  return g_supportsBptc.load(std::memory_order_relaxed);
+}
 
 GlInfo GlManager::m_glInfo = GlInfo{
   .vendor = "unknown",

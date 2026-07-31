@@ -22,6 +22,7 @@
 
 #include "fs/Reader.h"
 #include "fs/ReaderException.h"
+#include "gl/GlManager.h"
 #include "gl/Texture.h"
 #include "gl/TextureBuffer.h"
 #include "mdl/MaterialUtils.h"
@@ -167,9 +168,10 @@ void readDdsMips(fs::Reader& reader, gl::TextureBufferList& buffers)
   }
 }
 
-// GL 2.1 has no BPTC, so BC7 can't be GPU-uploaded compressed like DXT1/3/5 -- CPU-decode the
-// BC7 blocks into the (already GL_RGBA-sized) mip buffers via bcdec (single-header, same
-// author as this loader). Edge blocks past the mip extent are decoded into a temp and clipped.
+// Fallback for drivers without ARB_texture_compression_bptc: CPU-decode the BC7 blocks into
+// the (GL_RGBA-sized) mip buffers via bcdec (single-header, same author as this loader). Edge
+// blocks past the mip extent are decoded into a temp and clipped. This costs 4x the memory of
+// the native path, so it is only taken when the GPU genuinely cannot sample BC7.
 void decodeBc7Mips(
   fs::Reader& reader, gl::TextureBufferList& buffers, size_t width, size_t height)
 {
@@ -251,6 +253,7 @@ Result<gl::Texture> loadDdsTexture(fs::Reader& reader)
 
     auto format = GLenum{0};
     auto isBc7 = false;
+    auto useBptc = false;
 
     if (isDx10File)
     {
@@ -263,8 +266,19 @@ Result<gl::Texture> loadDdsTexture(fs::Reader& reader)
         isBc7 = dx10Format == DdsLayout::DxgiFormatBC7Typeless
                 || dx10Format == DdsLayout::DxgiFormatBC7Unorm
                 || dx10Format == DdsLayout::DxgiFormatBC7UnormSrgb;
-        // BC7 (BPTC) has no GL 2.1 compressed upload path -> decode to RGBA (below).
-        format = isBc7 ? GLenum(GL_RGBA) : convertDx10FormatToGLFormat(dx10Format);
+        // BC7 uploads as-is where the driver supports BPTC (4x less memory than decoding, and
+        // lossless since the source already IS BC7); otherwise fall back to a CPU decode into
+        // RGBA below.
+        //
+        // Deliberately GL_COMPRESSED_RGBA_BPTC_UNORM_ARB for the _SRGB dxgi format too, NOT
+        // GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_ARB. bcdec returns the stored bytes unconverted
+        // and nothing downstream does any sRGB handling (there is no GL_FRAMEBUFFER_SRGB
+        // anywhere and the shaders sample raw), so treating the sRGB variant as plain RGBA is
+        // what keeps this change pixel-identical to the decode path. Picking the sRGB enum
+        // would make the GPU linearise on sample and visibly shift every such texture.
+        useBptc = isBc7 && gl::supportsBptc();
+        format = isBc7 ? (useBptc ? GLenum(GL_COMPRESSED_RGBA_BPTC_UNORM_ARB) : GLenum(GL_RGBA))
+                       : convertDx10FormatToGLFormat(dx10Format);
       }
     }
     else
@@ -329,12 +343,13 @@ Result<gl::Texture> loadDdsTexture(fs::Reader& reader)
     auto buffers = gl::TextureBufferList{numMips};
 
     setMipBufferSize(buffers, numMips, width, height, format);
-    if (isBc7)
+    if (isBc7 && !useBptc)
     {
       decodeBc7Mips(reader, buffers, width, height);
     }
     else
     {
+      // Native BPTC and the legacy DXT formats are both a straight copy of the file's blocks.
       readDdsMips(reader, buffers);
     }
 

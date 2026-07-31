@@ -53,6 +53,11 @@ vm::vec2s sizeAtMipLevel(size_t width, size_t height, size_t level);
 bool isCompressedFormat(GLenum format);
 size_t blockSizeForFormat(GLenum format);
 size_t bytesPerPixelForFormat(GLenum format);
+/**
+ * Bytes occupied by one mip level of a `width` x `height` texture in `format`. Handles both
+ * uncompressed (bytes per pixel) and block-compressed (block count, rounded up) layouts.
+ */
+size_t mipDataSize(GLenum format, size_t width, size_t height, size_t level);
 void setMipBufferSize(
   TextureBufferList& buffers,
   size_t mipLevels,
