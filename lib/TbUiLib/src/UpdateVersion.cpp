@@ -142,8 +142,11 @@ std::optional<UpdateVersion> parseUpdateVersion(const QString& tag)
 {
   static const auto temporalPattern =
     QRegularExpression{R"(^v(\d{4})\.(\d+)(?:-RC(\d+))?$)"};
+  // Patch is optional so a two-component tag like "v0.5" parses as 0.5.0. This fork tags that
+  // way, and without it parseUpdateVersion returned nullopt for its own version -- which makes
+  // makeUpdateConfig bail and disables updating entirely.
   static const auto semanticPattern =
-    QRegularExpression{R"(^v(\d+)\.(\d+)\.(\d+)(?:-RC(\d+))?$)"};
+    QRegularExpression{R"(^v(\d+)\.(\d+)(?:\.(\d+))?(?:-RC(\d+))?$)"};
 
   if (const auto temporalMatch = temporalPattern.match(tag); temporalMatch.hasMatch())
   {
@@ -164,9 +167,9 @@ std::optional<UpdateVersion> parseUpdateVersion(const QString& tag)
     const auto patch = getCapture(semanticMatch, 3);
     const auto rc = getCapture(semanticMatch, 4);
 
-    if (major && minor && patch && (!rc || rc))
+    if (major && minor)
     {
-      return SemanticVersion{*major, *minor, *patch, rc};
+      return SemanticVersion{*major, *minor, patch.value_or(0), rc};
     }
   }
 
@@ -195,22 +198,28 @@ QString describeUpdateVersion(const UpdateVersion& version)
 
 namespace
 {
+// The version part accepts any digit run, not exactly four, and an optional patch component.
+// Upstream names its assets from a calendar version ("v2026.1"); this fork's are "v0.4". A
+// four-digit-year pattern matched none of them, so chooseAsset returned nullopt and the update
+// check ended in "Update error" rather than "up to date".
+#define TB_ASSET_VERSION_PATTERN R"(v\d+\.\d+(?:\.\d+)?(?:-RC(\d+))?)"
+
 auto buildAssetPattern()
 {
 #if defined(_WIN32)
   return QRegularExpression{
-    R"(TrenchBroom-Win64-AMD64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(TrenchBroom-Win64-AMD64-)" TB_ASSET_VERSION_PATTERN R"(-Release\.zip)"};
 #elif defined(__APPLE__)
 #if defined(__arm64__)
   return QRegularExpression{
-    R"(TrenchBroom-macOS-arm64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(TrenchBroom-macOS-arm64-)" TB_ASSET_VERSION_PATTERN R"(-Release\.zip)"};
 #else
   return QRegularExpression{
-    R"(TrenchBroom-macOS-x86_64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(TrenchBroom-macOS-x86_64-)" TB_ASSET_VERSION_PATTERN R"(-Release\.zip)"};
 #endif
 #else
   return QRegularExpression{
-    R"(TrenchBroom-Linux-x86_64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(TrenchBroom-Linux-x86_64-)" TB_ASSET_VERSION_PATTERN R"(-Release\.zip)"};
 #endif
 }
 } // namespace

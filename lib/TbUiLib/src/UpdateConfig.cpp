@@ -233,8 +233,13 @@ std::optional<upd::UpdateConfig> makeUpdateConfig()
     std::move(prepareUpdate),
     std::move(installUpdate),
 
-    "TrenchBroom",
-    "TrenchBroom",
+    // This fork's own releases. Pointing at upstream TrenchBroom/TrenchBroom offered vanilla
+    // TrenchBroom as an "update" -- accepting one replaces SlopBroom with an editor that mounts
+    // no .pk3 (upstream's Quake GameConfig has no pk3 packageformat and extensions [".D"]), so
+    // every texture in this mod disappears. It only stayed harmless because the version regex
+    // was rejecting our own tags and disabling the updater by accident.
+    "ProtoAus",
+    "SlopBroom",
     pathAsQPath(scriptPath),
     pathAsQPath(*appFolderPath),
     requiresAdminPrivileges,
